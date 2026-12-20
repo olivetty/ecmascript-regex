@@ -27,7 +27,9 @@ nodes for the lowering, each copy of an unrolled repeat counting. Before, 100,00
 `(?:(?:(?:a)+?)+?)+?` nested a hundred deep (a program of 2^100 instructions). A real pattern nests a dozen levels and
 has a few hundred nodes.
 
-**Four bugs of Lumen's engine**, found by comparing with Node:
+**Four bugs of Lumen's engine**, found by comparing with Node (the first, the second and the fourth are reported:
+[lucid-softworks/lumen#142](https://github.com/lucid-softworks/lumen/issues/142), checked on its `main`, `deb1932`; the
+third shows only in a build with overflow checks):
 
 - the captures that a positive lookahead or lookbehind made stayed when what followed it failed (`/(?=(a))b|a/` gave
   group 1 set);
