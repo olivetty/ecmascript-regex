@@ -1,21 +1,21 @@
 # ecmascript-regex: JavaScript regular expressions, built with Rattle
 
-JavaScript's regular expressions in Rust, as a library: a pattern parser that reports the early errors the language
-reports, and a backtracking matcher over UTF-16 text. A pattern that backtracks without end does not hang: the matcher has a budget of steps,
-and when it is spent the answer is `Exhausted`, which is not the same as "no match".
+A JavaScript regular-expression engine in about 3,600 lines of Rust (plus the generated Unicode tables): no dependencies,
+no `unsafe`. On **672,921 random patterns and subjects it gave the same answer as Node 26.7 (V8) in every case** (match
+positions and captures, or a refusal; 30 cases are set aside where Node answers inside a surrogate pair, which the
+specification never does). In the project this code was taken from, the regular-expression literals of 869 scripts from
+50 real web pages (149,518 cases) and test262's `built-ins/RegExp` (530,948 cases) agreed with Node and test262 too, but
+for 79 cases where V8 itself departs from test262.
 
-It is an adaptation of the regular-expression engine of [Lumen](https://github.com/lucid-softworks/lumen) (MIT), cut into
-files, with a different matcher and a different set of limits. [CHANGES.md](CHANGES.md) lists what was changed and why. It builds with cargo and with [Rattle](https://github.com/anthropics/rattle), whose compiler proves it memory safe (see "Built with Rattle").
+It reads the syntax of ECMA-262 (named groups, lookahead and lookbehind, backreferences, inline modifiers, the `v` flag's
+set operations, `\p{..}` from Unicode 17.0.0), reports the early errors that the language reports (the parser of a script
+needs exactly that), and does not hang: a pattern that backtracks without end is answered `Exhausted` after a budget of
+steps, a pattern that nests 100,000 groups is refused at once, and a subject of 5,000,000 elements is matched.
+Rattle's compiler proves it memory-safe for any pattern and any subject (see "Built with Rattle").
 
-## What it reads
-
-- The syntax of ECMA-262: groups, named groups (also the same name in different alternatives), backreferences,
-  lookahead and lookbehind, lazy and bounded repeats, inline modifiers (`(?i:...)`), character classes and escapes.
-- The flags `d g i m s u v y` (`u` and `v` together are refused, as in the language).
-- `\p{...}` and `\P{...}` from the Unicode 17.0.0 character database, case folding for `i`, and for `v` the class set
-  operations (`--`, `&&`, `\q{...}`) and the properties of strings such as `\p{RGI_Emoji}`.
-- Subjects and patterns are UTF-16 code units, as in the language: without `u` or `v` an element is a code unit,
-  with them a code point.
+Adapted from the engine of [Lumen](https://github.com/lucid-softworks/lumen) (MIT), cut into thirteen files, with an
+iterative matcher and different limits: [CHANGES.md](CHANGES.md) lists what changed and why, including four bugs of
+Lumen's found by the comparison with Node. It builds with cargo and with [Rattle](https://github.com/anthropics/rattle).
 
 ## Use
 
@@ -55,9 +55,40 @@ Only that nightly was tried; the code uses no `#![feature]`, but a stable toolch
 `common --override_module=rattle=/path/to/rattle/rattle` in `user.bazelrc` (not in git), and run
 `bazel build //:ecmascript_regex`. The comparison with Node (below) needs `node` and `python3`.
 
+## Measured
+
+| What | Against | Cases | Result |
+|---|---|---|---|
+| Random patterns (groups, named groups, backreferences, the four lookarounds, lazy and bounded repeats, classes, `\p{..}`, flags `imsuvy`) on random subjects with astral characters, seeds 11, 12 and 13 | Node 26.7.0 | 672,921 | 100,911 matches, 270,719 non-matches and 301,261 refusals, all the same; 30 set aside; **0 differences** |
+| Unit cases whose answers the language fixes (each also run in Node when written), 8 hostile patterns, subjects of 100,000 and 5,000,000 elements | the language | `cargo test` | all pass, in the debug and the release profile |
+| Regular-expression literals of 869 scripts from 50 real web pages | Node | 149,518 | 0 differences (measured earlier in the project this code was taken from, not run again here) |
+| test262's `built-ins/RegExp` | test262 | 530,948 | the same but for 79 cases where V8 departs from what test262 says, such as `/[\q{a}]/iv.test("A")` (test262: true, V8: false); measured earlier, not run again here |
+| cargo-fuzz with the address sanitizer | itself | 261,229 and 97,282 runs of 10 minutes after the last fix | no crash, no failed invariant (the first run found an overflow in a decimal escape of 20 digits or more, fixed; made on the copy of the project this code was taken from) |
+
+Reproduce the first row:
+
+```
+cargo build --release --example lines
+python3 -I tools/compare_with_node.py target/release/examples/lines /path/to/node fuzz --seed 11
+```
+
+`tools/compare_with_node.py` leaves out two kinds of case on purpose, because V8 departs from the specification there: a
+match that starts or ends inside a surrogate pair under `u` or `v`, and the patterns of `KNOWN` (under `v` with `i`:
+`[^`, `\p{`, `\q{`, `--`, `&&`; inline modifiers under `i`). In seeds 11 to 13 `KNOWN` left out 0 cases.
+
+## What it reads
+
+- The syntax of ECMA-262: groups, named groups (also the same name in different alternatives), backreferences,
+  lookahead and lookbehind, lazy and bounded repeats, inline modifiers (`(?i:...)`), character classes and escapes.
+- The flags `d g i m s u v y` (`u` and `v` together are refused, as in the language).
+- `\p{...}` and `\P{...}` from the Unicode 17.0.0 character database, case folding for `i`, and for `v` the class set
+  operations (`--`, `&&`, `\q{...}`) and the properties of strings such as `\p{RGI_Emoji}`.
+- Subjects and patterns are UTF-16 code units, as in the language: without `u` or `v` an element is a code unit,
+  with them a code point.
+
 ## Limits
 
-These are set so that a hostile pattern or subject is refused or given up on, never a crash or a stall.
+A hostile pattern or subject is refused or given up on, never a crash or a stall; these are the bounds.
 
 | Limit | Value |
 |---|---|
@@ -68,57 +99,28 @@ These are set so that a hostile pattern or subject is refused or given up on, ne
 | Instructions run by one `exec` | 20,000,000 |
 | The backtrack stack | 2^21 entries of 32 bytes (64 MiB, as V8's) |
 
-The matcher keeps its choices on the heap, so a repeated group does not use a Rust stack frame for each iteration.
-A group repeat such as `(a|b)*c` is answered up to 300,000 repeats and `(?:a|b)+c` up to 1,000,000 (measured in the
-project this code was taken from, see below; a check of this repository found the same thresholds: a match at 300,000 and
-`Exhausted` at 350,000 for the first, a match at 1,000,000 and `Exhausted` at 1,100,000 for the second); beyond that the
-answer is `Exhausted`. V8 reaches farther on these.
 
-## What is checked
+The matcher keeps its choices on the heap, so a repeated group does not use a Rust stack frame for each iteration. A group
+repeat such as `(a|b)*c` is answered up to 300,000 repeats and `(?:a|b)+c` up to 1,000,000 (measured in this repository: a
+match at 300,000 and `Exhausted` at 350,000 for the first, a match at 1,000,000 and `Exhausted` at 1,100,000 for the
+second); beyond that the answer is `Exhausted`, where V8 reaches farther.
 
-- `cargo test`: 61 cases whose answers the language fixes (each was also run in Node when written), 8 hostile
-  patterns (100,000 nested groups and the like: refused at once), and subjects of 100,000 and 5,000,000 elements.
-- Against Node 26.7.0 (V8), run for this repository with `tools/compare_with_node.py`: three seeds (11, 12 and 13) of random patterns
-  (groups, named groups, backreferences, the four lookarounds, lazy and bounded repeats, classes, `\p{..}`, flags
-  `imsuvy`) on random subjects with astral characters: **672,921 cases; 672,891 gave the same answer and 30 were left out, none differed**. The answers were 100,911
-  matches, 270,719 non-matches and 301,261 errors (both refuse the pattern), and the 30 cases left out are those where Node answers
-  at a position inside a surrogate pair under `u` or `v`, where the specification never does.
-  ```
-  cargo build --release --example lines
-  python3 -I tools/compare_with_node.py target/release/examples/lines /path/to/node fuzz --seed 11
-  ```
-- Measured earlier, in the project this code was taken from, with the same engine code and not run again here: the
-  regular-expression literals of 869 scripts from 50 real web pages (149,518 cases, no difference from Node), and
-  test262's `built-ins/RegExp` (530,948 cases: the same except 79, all of them where V8 departs from what test262
-  says, for example `/[\q{a}]/iv.test("A")`, which test262 says is true and V8 false). Those runs read the literals
-  with that project's script parser, which is not part of this repository, and its comparison tool left those 79
-  out by name. The tool of this repository does not have that list but a broader filter (`KNOWN` in
-  `tools/compare_with_node.py`: with `v` and `i`, patterns that use `[^`, `\p{`, `\q{`, `--` or `&&`, and inline modifiers
-  under `i`); it left out 0 cases in seeds 11 to 13. Four seeds of about 224,000 random cases (898,000)
-  there gave 3 cases where this engine answered `Exhausted` and Node answered: patterns that backtrack exponentially
-  (one needs 3.9 billion steps, and V8 took 14.8 s on it; another V8 answers in 2 ms by dropping the impossible branch
-  of `[\b]^` when it compiles the pattern).
-- cargo-fuzz, with the address sanitizer, found an overflow in a decimal escape of 20 digits or more in 18,000 runs
-  (fixed; the fuzz target is not in this repository). After the fix, two more runs of 10 minutes (261,229 and 97,282 runs)
-  found nothing. These runs were made on the copy of the project this code was taken from.
-
-## What it is not
-
-- Not tuned for speed. Lumen's first-byte and literal-prefix scans, its all-ASCII matcher and its caches were left
-  out, so that there is one matcher for every subject. No speed figures are given here.
 - A backtracking matcher can be given a pattern that takes exponential time; this one gives up (`Exhausted`) after
-  20,000,000 instructions. V8 answers some such patterns because it analyses the pattern first (for example
-  `[\b]^`); this engine tries the impossible branch and may give up where V8 answers.
-- It follows the specification where V8 departs from it (the cases above), so on those it will not agree with Node.
+  20,000,000 instructions. V8 answers some such patterns because it analyses the pattern first (`[\b]^`); this engine tries
+  the impossible branch and may give up where V8 answers. In 898,000 random cases of the project this code was taken from,
+  3 were such.
+- Where V8 departs from the specification (the cases above) this engine follows the specification, so on those it does not
+  agree with Node.
+- Speed was not measured. There is one matcher for every subject: Lumen's first-byte and literal-prefix scans, its
+  all-ASCII matcher and its caches were left out.
 - `\p{...}` follows Unicode 17.0.0; the case-folding table was generated by Lumen from Python's `casefold` (Unicode 16),
-  and the RGI emoji sequences from test262's fixtures, which mirror the Unicode emoji data files. The scripts that
-  generated the tables are Lumen's and are not in this repository.
-- A pattern that holds, as a literal character, one of U+10F800 to U+10FFFF (private-use characters of plane 16) under `u`
-  or `v` is read as a lone surrogate: this code, like Lumen's, holds lone surrogates in UTF-8 as characters of that range
-  (`jstr.rs`). `/\u{10F800}/u` written as an escape works; node reads the literal character the other way. Rare, and wrong.
+  and the RGI emoji sequences from test262's fixtures, which mirror the Unicode emoji data files. The scripts that generated
+  the tables are Lumen's and are not in this repository.
+- A pattern that holds, as a literal character, one of U+10F800 to U+10FFFF (private use, plane 16) under `u` or `v` is read
+  as a lone surrogate: this code, like Lumen's, holds lone surrogates in UTF-8 as characters of that range (`jstr.rs`).
+  Written as an escape, `/\u{10F800}/u` works; Node reads the literal character the other way.
 - `Regex::source` is the pattern as text, with lone surrogates lost (`from_utf16_lossy`).
-- Tested with `nightly-2026-08-15`; the code uses no `#![feature]`, but it has not been built with a stable toolchain.
-  There is no `unsafe` in it.
+- Only `nightly-2026-08-15` was tried. The code uses no `#![feature]`.
 
 ## Built with Rattle
 
