@@ -1,0 +1,7 @@
+"""ecmascript-regex: JavaScript regular expressions, built with Rattle."""
+
+module(name = "ecmascript_regex")
+
+# Rattle is in no registry. Point Bazel at a clone of https://github.com/anthropics/rattle with a line in
+# user.bazelrc (see README.md): common --override_module=rattle=/path/to/rattle/rattle
+bazel_dep(name = "rattle")

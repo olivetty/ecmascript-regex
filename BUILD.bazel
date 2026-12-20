@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The proved build: every index, borrow and allocation is proved memory safe. No contracts are written for this code.
+rattle_library(
+    name = "ecmascript_regex",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

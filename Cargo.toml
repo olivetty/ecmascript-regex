@@ -1,0 +1,17 @@
+[package]
+name = "ecmascript-regex"
+version = "0.1.0"
+edition = "2021"
+description = "ECMAScript (JavaScript) regular expressions: a pattern parser with early errors, and a backtracking matcher with a step budget, over UTF-16 text"
+license = "MIT"
+repository = "https://github.com/olivetty/ecmascript-regex"
+readme = "README.md"
+keywords = ["regex", "javascript", "ecmascript", "regexp"]
+categories = ["parser-implementations", "text-processing"]
+
+[lib]
+path = "src/lib.rs"
+
+[[example]]
+name = "lines"
+path = "examples/lines.rs"
